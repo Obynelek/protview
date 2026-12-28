@@ -49,7 +49,7 @@ public class ProtView implements ClientModInitializer {
         {"chest", "Napierśnik"},
         {"legs", "Spodnie"},
         {"feet", "Buty"},
-        {"apples", "Refy/koxy w rękach"},
+        {"apples", "Rzeczy w rękach"},
         {"myapples", "Moje refy/koxy"}
     };
 
@@ -135,11 +135,18 @@ public class ProtView implements ClientModInitializer {
         }
         if (on("apples")) {
             for (ItemStack held : new ItemStack[] {target.getMainHandItem(), target.getOffhandItem()}) {
-                boolean kox = held.is(Items.ENCHANTED_GOLDEN_APPLE);
-                if (!kox && !held.is(Items.GOLDEN_APPLE)) continue;
+                if (held.isEmpty()) continue;
+                String name = held.getHoverName().getString();
+                int col = 0xFFFFFFFF;
+                if (held.is(Items.ENCHANTED_GOLDEN_APPLE)) {
+                    name = "Koxy";
+                    col = 0xFFFF55FF;
+                } else if (held.is(Items.GOLDEN_APPLE)) {
+                    name = "Refy";
+                    col = 0xFFFFD700;
+                }
                 g.renderItem(held, 0, y);
-                g.drawString(mc.font, (kox ? "Koxy: " : "Refy: ") + held.getCount(), 20, y + 4,
-                        kox ? 0xFFFF55FF : 0xFFFFD700, true);
+                g.drawString(mc.font, name + " x" + held.getCount(), 20, y + 4, col, true);
                 y += 18;
             }
         }
