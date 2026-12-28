@@ -1,55 +1,147 @@
 package protview;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.DeltaTracker;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.phys.Vec3;
+import org.lwjgl.glfw.GLFW;
+
+import java.io.IOException;
+import java.io.Reader;
+import java.io.Writer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Properties;
 
 public class ProtView implements ClientModInitializer {
     private static final EquipmentSlot[] SLOTS = {
         EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET
     };
 
+    private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("protview.properties");
+    private static final Properties CONFIG = new Properties();
+    private static final float[] SIZES = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f};
+
+    private static final String[][] TOGGLES = {
+        {"panel", "Panel obok celownika"},
+        {"nick", "Nick w panelu"},
+        {"overhead", "Nad głową"},
+        {"icons", "Ikony nad głową"},
+        {"durability", "Wytrzymałość"},
+        {"head", "Hełm"},
+        {"chest", "Napierśnik"},
+        {"legs", "Spodnie"},
+        {"feet", "Buty"}
+    };
+
     @Override
     public void onInitializeClient() {
+        load();
+        KeyMapping menuKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+                "Ustawienia Prot View", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_O, KeyMapping.Category.MISC));
+        ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+            while (menuKey.consumeClick()) mc.setScreen(new Menu());
+        });
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("protview", "hud"), this::render);
+    }
+
+    private static void load() {
+        if (!Files.exists(FILE)) return;
+        try (Reader r = Files.newBufferedReader(FILE)) {
+            CONFIG.load(r);
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+    }
+
+    private static void save() {
+        try (Writer w = Files.newBufferedWriter(FILE)) {
+            CONFIG.store(w, "Prot View");
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+    }
+
+    private static boolean on(String key) {
+        return Boolean.parseBoolean(CONFIG.getProperty(key, "true"));
+    }
+
+    private static float size(String key) {
+        try {
+            return Float.parseFloat(CONFIG.getProperty(key, "1.0"));
+        } catch (NumberFormatException e) {
+            return 1.0f;
+        }
+    }
+
+    private static boolean shown(EquipmentSlot slot) {
+        return switch (slot) {
+            case HEAD -> on("head");
+            case CHEST -> on("chest");
+            case LEGS -> on("legs");
+            case FEET -> on("feet");
+            default -> false;
+        };
     }
 
     private void render(GuiGraphics g, DeltaTracker delta) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null) return;
-        renderDurability(mc, g, delta);
-        Player target = findTarget(mc);
-        if (target == null) return;
-
-        int x = g.guiWidth() / 2 + 20;
-        int y = g.guiHeight() / 2 - 40;
-        g.drawString(mc.font, target.getName().getString(), x, y, 0xFFFFFFFF, true);
-        y += 12;
-
-        for (EquipmentSlot slot : SLOTS) {
-            ItemStack stack = target.getItemBySlot(slot);
-            if (stack.isEmpty()) continue;
-            int level = protection(stack);
-            g.renderItem(stack, x, y);
-            g.drawString(mc.font, "Prot " + level, x + 20, y + 4, color(level), true);
-            y += 18;
-        }
+        if (on("overhead")) renderOverhead(mc, g, delta);
+        if (on("panel")) renderPanel(mc, g);
     }
 
-    // Ikony zbroi i pozostała wytrzymałość nad głowami widocznych graczy
-    private void renderDurability(Minecraft mc, GuiGraphics g, DeltaTracker delta) {
+    private void renderPanel(Minecraft mc, GuiGraphics g) {
+        Player target = findTarget(mc);
+        if (target == null) return;
+        float scale = size("panelSize");
+
+        g.pose().pushMatrix();
+        g.pose().translate(g.guiWidth() / 2f + 20, g.guiHeight() / 2f - 40);
+        g.pose().scale(scale, scale);
+
+        int y = 0;
+        if (on("nick")) {
+            g.drawString(mc.font, target.getName().getString(), 0, y, 0xFFFFFFFF, true);
+            y += 12;
+        }
+        for (EquipmentSlot slot : SLOTS) {
+            ItemStack stack = target.getItemBySlot(slot);
+            if (stack.isEmpty() || !shown(slot)) continue;
+            int level = protection(stack);
+            g.renderItem(stack, 0, y);
+            g.drawString(mc.font, "Prot " + level, 20, y + 4, color(level), true);
+            y += 18;
+        }
+        g.pose().popMatrix();
+    }
+
+    private void renderOverhead(Minecraft mc, GuiGraphics g, DeltaTracker delta) {
+        boolean icons = on("icons");
+        boolean numbers = on("durability");
+        if (!icons && !numbers) return;
+
+        float scale = size("overheadSize");
         float partial = delta.getGameTimeDeltaPartialTick(true);
         var camera = mc.gameRenderer.getMainCamera();
         Vec3 camPos = camera.position();
-        Vec3 forward = new Vec3(camera.forwardVector().x(), camera.forwardVector().y(), camera.forwardVector().z());
+        var f = camera.forwardVector();
+        Vec3 forward = new Vec3(f.x(), f.y(), f.z());
 
         for (Player p : mc.level.players()) {
             if (p == mc.player || p.isSpectator() || p.isInvisibleTo(mc.player)) continue;
@@ -57,35 +149,37 @@ public class ProtView implements ClientModInitializer {
             Vec3 to = pos.subtract(camPos);
             if (to.length() > 48 || to.dot(forward) <= 0 || !mc.player.hasLineOfSight(p)) continue;
 
-            Vec3 ndc = mc.gameRenderer.projectPointToScreen(pos);
-            int cx = (int) ((ndc.x + 1) / 2 * g.guiWidth());
-            int cy = (int) ((1 - ndc.y) / 2 * g.guiHeight());
-
             int count = 0;
             for (EquipmentSlot slot : SLOTS) {
-                if (p.getItemBySlot(slot).isDamageableItem()) count++;
+                if (shown(slot) && p.getItemBySlot(slot).isDamageableItem()) count++;
             }
-            int x = cx - count * 12;
+            if (count == 0) continue;
+
+            Vec3 ndc = mc.gameRenderer.projectPointToScreen(pos);
+            float sx = (float) ((ndc.x + 1) / 2 * g.guiWidth());
+            float sy = (float) ((1 - ndc.y) / 2 * g.guiHeight());
+
+            g.pose().pushMatrix();
+            g.pose().translate(sx, sy);
+            g.pose().scale(scale, scale);
+
+            int x = -count * 12;
             for (EquipmentSlot slot : SLOTS) {
                 ItemStack stack = p.getItemBySlot(slot);
-                if (!stack.isDamageableItem()) continue;
+                if (!shown(slot) || !stack.isDamageableItem()) continue;
                 int left = stack.getMaxDamage() - stack.getDamageValue();
-                String text = String.valueOf(left);
-                g.renderItem(stack, x + 4, cy - 26);
-                g.drawString(mc.font, text, x + 12 - mc.font.width(text) / 2, cy - 9,
-                        durabilityColor((float) left / stack.getMaxDamage()), true);
+                if (icons) g.renderItem(stack, x + 4, -26);
+                if (numbers) {
+                    String text = String.valueOf(left);
+                    g.drawString(mc.font, text, x + 12 - mc.font.width(text) / 2, -9,
+                            durabilityColor((float) left / stack.getMaxDamage()), true);
+                }
                 x += 24;
             }
+            g.pose().popMatrix();
         }
     }
 
-    private int durabilityColor(float part) {
-        if (part > 0.5f) return 0xFF00FF00;
-        if (part > 0.2f) return 0xFFFFFF00;
-        return 0xFFFF5555;
-    }
-
-    // Gracz najbliżej celownika (do 48 bloków), tylko widoczny, bez patrzenia przez ściany
     private Player findTarget(Minecraft mc) {
         Vec3 eye = mc.player.getEyePosition();
         Vec3 look = mc.player.getViewVector(1.0f);
@@ -116,5 +210,68 @@ public class ProtView implements ClientModInitializer {
         if (level == 3) return 0xFFFF9600;
         if (level >= 1) return 0xFFFFFF00;
         return 0xFFFF5555;
+    }
+
+    private int durabilityColor(float part) {
+        if (part > 0.5f) return 0xFF00FF00;
+        if (part > 0.2f) return 0xFFFFFF00;
+        return 0xFFFF5555;
+    }
+
+    private static class Menu extends Screen {
+        Menu() {
+            super(Component.literal("Prot View - ustawienia"));
+        }
+
+        @Override
+        protected void init() {
+            int left = width / 2 - 155;
+            int i = 0;
+            for (String[] t : TOGGLES) {
+                String key = t[0];
+                String name = t[1];
+                addRenderableWidget(Button.builder(label(name, on(key)), b -> {
+                    CONFIG.setProperty(key, String.valueOf(!on(key)));
+                    save();
+                    b.setMessage(label(name, on(key)));
+                }).bounds(left + (i % 2) * 160, 40 + (i / 2) * 22, 150, 20).build());
+                i++;
+            }
+            sizeButton("panelSize", "Wielkość panelu", left + (i % 2) * 160, 40 + (i / 2) * 22);
+            i++;
+            sizeButton("overheadSize", "Wielkość nad głową", left + (i % 2) * 160, 40 + (i / 2) * 22);
+            addRenderableWidget(Button.builder(Component.literal("Gotowe"), b -> onClose())
+                    .bounds(width / 2 - 75, 40 + 6 * 22 + 6, 150, 20).build());
+        }
+
+        private void sizeButton(String key, String name, int x, int y) {
+            addRenderableWidget(Button.builder(sizeLabel(name, key), b -> {
+                float current = size(key);
+                float next = SIZES[0];
+                for (float s : SIZES) {
+                    if (s > current) {
+                        next = s;
+                        break;
+                    }
+                }
+                CONFIG.setProperty(key, String.valueOf(next));
+                save();
+                b.setMessage(sizeLabel(name, key));
+            }).bounds(x, y, 150, 20).build());
+        }
+
+        private static Component label(String name, boolean value) {
+            return Component.literal(name + ": " + (value ? "TAK" : "NIE"));
+        }
+
+        private static Component sizeLabel(String name, String key) {
+            return Component.literal(name + ": " + Math.round(size(key) * 100) + "%");
+        }
+
+        @Override
+        public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+            super.render(g, mouseX, mouseY, partialTick);
+            g.drawCenteredString(font, title, width / 2, 18, 0xFFFFFFFF);
+        }
     }
 }
