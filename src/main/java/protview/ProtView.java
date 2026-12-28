@@ -16,7 +16,9 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
@@ -46,7 +48,9 @@ public class ProtView implements ClientModInitializer {
         {"head", "Hełm"},
         {"chest", "Napierśnik"},
         {"legs", "Spodnie"},
-        {"feet", "Buty"}
+        {"feet", "Buty"},
+        {"apples", "Refy/koxy w rękach"},
+        {"myapples", "Moje refy/koxy"}
     };
 
     @Override
@@ -104,6 +108,7 @@ public class ProtView implements ClientModInitializer {
         if (mc.player == null || mc.level == null) return;
         if (on("overhead")) renderOverhead(mc, g, delta);
         if (on("panel")) renderPanel(mc, g);
+        if (on("myapples")) renderMyApples(mc, g);
     }
 
     private void renderPanel(Minecraft mc, GuiGraphics g) {
@@ -128,7 +133,39 @@ public class ProtView implements ClientModInitializer {
             g.drawString(mc.font, "Prot " + level, 20, y + 4, color(level), true);
             y += 18;
         }
+        if (on("apples")) {
+            for (ItemStack held : new ItemStack[] {target.getMainHandItem(), target.getOffhandItem()}) {
+                boolean kox = held.is(Items.ENCHANTED_GOLDEN_APPLE);
+                if (!kox && !held.is(Items.GOLDEN_APPLE)) continue;
+                g.renderItem(held, 0, y);
+                g.drawString(mc.font, (kox ? "Koxy: " : "Refy: ") + held.getCount(), 20, y + 4,
+                        kox ? 0xFFFF55FF : 0xFFFFD700, true);
+                y += 18;
+            }
+        }
         g.pose().popMatrix();
+    }
+
+    // Twoje jabłka z całego ekwipunku (lewy górny róg)
+    private void renderMyApples(Minecraft mc, GuiGraphics g) {
+        float scale = size("panelSize");
+        g.pose().pushMatrix();
+        g.pose().translate(4, 4);
+        g.pose().scale(scale, scale);
+        drawCount(mc, g, Items.GOLDEN_APPLE, "Refy: ", 0, 0xFFFFD700);
+        drawCount(mc, g, Items.ENCHANTED_GOLDEN_APPLE, "Koxy: ", 18, 0xFFFF55FF);
+        g.pose().popMatrix();
+    }
+
+    private void drawCount(Minecraft mc, GuiGraphics g, Item item, String name, int y, int color) {
+        var inventory = mc.player.getInventory();
+        int total = 0;
+        for (int i = 0; i < inventory.getContainerSize(); i++) {
+            ItemStack stack = inventory.getItem(i);
+            if (stack.is(item)) total += stack.getCount();
+        }
+        g.renderItem(new ItemStack(item), 0, y);
+        g.drawString(mc.font, name + total, 20, y + 4, color, true);
     }
 
     private void renderOverhead(Minecraft mc, GuiGraphics g, DeltaTracker delta) {
@@ -241,7 +278,7 @@ public class ProtView implements ClientModInitializer {
             i++;
             sizeButton("overheadSize", "Wielkość nad głową", left + (i % 2) * 160, 40 + (i / 2) * 22);
             addRenderableWidget(Button.builder(Component.literal("Gotowe"), b -> onClose())
-                    .bounds(width / 2 - 75, 40 + 6 * 22 + 6, 150, 20).build());
+                    .bounds(width / 2 - 75, 40 + 7 * 22 + 6, 150, 20).build());
         }
 
         private void sizeButton(String key, String name, int x, int y) {
