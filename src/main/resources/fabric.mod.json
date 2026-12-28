@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "protview",
+  "version": "1.1.0",
+  "name": "Prot View",
+  "environment": "client",
+  "entrypoints": { "client": ["protview.ProtView"] },
+  "depends": {
+    "fabricloader": ">=0.19.0",
+    "minecraft": "1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
