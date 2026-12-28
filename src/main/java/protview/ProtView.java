@@ -28,6 +28,8 @@ import java.io.Reader;
 import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Properties;
 
 public class ProtView implements ClientModInitializer {
@@ -193,11 +195,19 @@ public class ProtView implements ClientModInitializer {
             Vec3 to = pos.subtract(camPos);
             if (to.length() > 48 || to.dot(forward) <= 0 || !mc.player.hasLineOfSight(p)) continue;
 
-            int count = 0;
+            // Kolejność: główna ręka, zbroja, druga ręka
+            ItemStack main = p.getMainHandItem();
+            ItemStack off = p.getOffhandItem();
+            boolean hands = icons && on("apples");
+
+            List<ItemStack> items = new ArrayList<>();
+            if (hands && !main.isEmpty()) items.add(main);
             for (EquipmentSlot slot : SLOTS) {
-                if (shown(slot) && p.getItemBySlot(slot).isDamageableItem()) count++;
+                ItemStack stack = p.getItemBySlot(slot);
+                if (shown(slot) && stack.isDamageableItem()) items.add(stack);
             }
-            if (count == 0) continue;
+            if (hands && !off.isEmpty()) items.add(off);
+            if (items.isEmpty()) continue;
 
             Vec3 ndc = mc.gameRenderer.projectPointToScreen(pos);
             float sx = (float) ((ndc.x + 1) / 2 * g.guiWidth());
@@ -207,13 +217,15 @@ public class ProtView implements ClientModInitializer {
             g.pose().translate(sx, sy);
             g.pose().scale(scale, scale);
 
-            int x = -count * 12;
-            for (EquipmentSlot slot : SLOTS) {
-                ItemStack stack = p.getItemBySlot(slot);
-                if (!shown(slot) || !stack.isDamageableItem()) continue;
-                int left = stack.getMaxDamage() - stack.getDamageValue();
-                if (icons) g.renderItem(stack, x + 4, -26);
-                if (numbers) {
+            int x = -items.size() * 12;
+            for (ItemStack stack : items) {
+                if (icons) {
+                    g.renderItem(stack, x + 4, -26);
+                    // ilość (np. refy/koxy) dla rzeczy w rękach
+                    if (stack == main || stack == off) g.renderItemDecorations(mc.font, stack, x + 4, -26);
+                }
+                if (numbers && stack.isDamageableItem()) {
+                    int left = stack.getMaxDamage() - stack.getDamageValue();
                     String text = String.valueOf(left);
                     g.drawString(mc.font, text, x + 12 - mc.font.width(text) / 2, -9,
                             durabilityColor((float) left / stack.getMaxDamage()), true);
