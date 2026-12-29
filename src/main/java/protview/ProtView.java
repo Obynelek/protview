@@ -2,6 +2,7 @@ package protview;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
@@ -14,6 +15,8 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.tags.ItemTags;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
@@ -29,8 +32,11 @@ import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
+import java.util.UUID;
 
 public class ProtView implements ClientModInitializer {
     private static final EquipmentSlot[] SLOTS = {
@@ -52,11 +58,26 @@ public class ProtView implements ClientModInitializer {
         {"legs", "Spodnie"},
         {"feet", "Buty"},
         {"apples", "Rzeczy w rękach"},
-        {"myapples", "Moje refy/koxy"}
+        {"myapples", "Moje refy/koxy"},
+        {"shield", "Czas tarczy"}
     };
+
+    // Kiedy (czas w ms) komu wróci tarcza
+    private final Map<UUID, Long> shields = new HashMap<>();
 
     @Override
     public void onInitializeClient() {
+        AttackEntityCallback.EVENT.register((attacker, world, hand, entity, hit) -> {
+            if (world.isClientSide() && entity instanceof Player target && target.isBlocking()
+                    && attacker.getItemInHand(hand).is(ItemTags.AXES)) {
+                // tarcza blokuje tylko od przodu
+                Vec3 toMe = attacker.position().subtract(target.position()).multiply(1, 0, 1).normalize();
+                if (target.getViewVector(1.0f).multiply(1, 0, 1).normalize().dot(toMe) > 0) {
+                    shields.put(target.getUUID(), System.currentTimeMillis() + 5000);
+                }
+            }
+            return InteractionResult.PASS;
+        });
         load();
         KeyMapping menuKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
                 "Ustawienia Prot View", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_O, KeyMapping.Category.MISC));
@@ -111,6 +132,7 @@ public class ProtView implements ClientModInitializer {
         if (on("overhead")) renderOverhead(mc, g, delta);
         if (on("panel")) renderPanel(mc, g);
         if (on("myapples")) renderMyApples(mc, g);
+        if (on("shield")) renderShields(mc, g, delta);
     }
 
     private void renderPanel(Minecraft mc, GuiGraphics g) {
@@ -233,6 +255,29 @@ public class ProtView implements ClientModInitializer {
                 x += 24;
             }
             g.pose().popMatrix();
+        }
+    }
+
+    // Czas do odnowienia tarczy pod celownikiem
+    private void renderShields(Minecraft mc, GuiGraphics g, DeltaTracker delta) {
+        int x = g.guiWidth() / 2;
+        int y = g.guiHeight() / 2 + 16;
+
+        float mine = mc.player.getCooldowns().getCooldownPercent(
+                new ItemStack(Items.SHIELD), delta.getGameTimeDeltaPartialTick(true));
+        if (mine > 0) {
+            g.drawCenteredString(mc.font, "Twoja tarcza: " + String.format("%.1f s", mine * 5), x, y, 0xFFFF5555);
+            y += 11;
+        }
+
+        long now = System.currentTimeMillis();
+        shields.values().removeIf(end -> end <= now);
+        for (Player p : mc.level.players()) {
+            Long end = shields.get(p.getUUID());
+            if (end == null) continue;
+            String text = p.getName().getString() + ": " + String.format("%.1f s", (end - now) / 1000f);
+            g.drawCenteredString(mc.font, text, x, y, 0xFF55FF55);
+            y += 11;
         }
     }
 
