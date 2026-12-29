@@ -5,4 +5,4 @@ pluginManagement {
         gradlePluginPortal()
     }
 }
-rootProject.name = 'protview'
+rootProject.name = 'ObynelPvPpack'
