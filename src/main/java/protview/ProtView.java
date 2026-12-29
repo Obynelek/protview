@@ -16,7 +16,9 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.tags.ItemTags;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
@@ -33,9 +35,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.UUID;
 
 public class ProtView implements ClientModInitializer {
@@ -59,14 +63,21 @@ public class ProtView implements ClientModInitializer {
         {"feet", "Buty"},
         {"apples", "Rzeczy w rękach"},
         {"myapples", "Moje refy/koxy"},
-        {"shield", "Czas tarczy"}
+        {"shield", "Czas tarczy"},
+        {"potions", "Timery potek"},
+        {"potionwarn", "Alarm potek"}
     };
 
     // Kiedy (czas w ms) komu wróci tarcza
     private final Map<UUID, Long> shields = new HashMap<>();
 
+    // Ile ticków przed końcem efektu ostrzegać (200 = 10 s)
+    private static final int WARN_TICKS = 200;
+    private final Set<String> warned = new HashSet<>();
+
     @Override
     public void onInitializeClient() {
+        ClientTickEvents.END_CLIENT_TICK.register(this::checkPotions);
         AttackEntityCallback.EVENT.register((attacker, world, hand, entity, hit) -> {
             if (world.isClientSide() && entity instanceof Player target && target.isBlocking()
                     && attacker.getItemInHand(hand).is(ItemTags.AXES)) {
@@ -80,7 +91,7 @@ public class ProtView implements ClientModInitializer {
         });
         load();
         KeyMapping menuKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
-                "Ustawienia Prot View", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_O, KeyMapping.Category.MISC));
+                "Ustawienia ObynelPvPpack", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_O, KeyMapping.Category.MISC));
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             while (menuKey.consumeClick()) mc.setScreen(new Menu());
         });
@@ -98,7 +109,7 @@ public class ProtView implements ClientModInitializer {
 
     private static void save() {
         try (Writer w = Files.newBufferedWriter(FILE)) {
-            CONFIG.store(w, "Prot View");
+            CONFIG.store(w, "ObynelPvPpack");
         } catch (IOException e) {
             e.printStackTrace();
         }
@@ -133,6 +144,8 @@ public class ProtView implements ClientModInitializer {
         if (on("panel")) renderPanel(mc, g);
         if (on("myapples")) renderMyApples(mc, g);
         if (on("shield")) renderShields(mc, g, delta);
+        if (on("potions")) renderPotions(mc, g);
+        if (on("potionwarn")) renderPotionWarning(mc, g);
     }
 
     private void renderPanel(Minecraft mc, GuiGraphics g) {
@@ -281,6 +294,60 @@ public class ProtView implements ClientModInitializer {
         }
     }
 
+    // Dźwięk raz, gdy efekt wchodzi w ostatnie 10 sekund
+    private void checkPotions(Minecraft mc) {
+        if (mc.player == null) {
+            warned.clear();
+            return;
+        }
+        Set<String> ending = new HashSet<>();
+        for (MobEffectInstance e : mc.player.getActiveEffects()) {
+            if (ending(e)) ending.add(effectName(e));
+        }
+        if (on("potionwarn") && !warned.containsAll(ending)) {
+            mc.player.playSound(SoundEvents.NOTE_BLOCK_PLING.value(), 1.0f, 1.0f);
+        }
+        warned.clear();
+        warned.addAll(ending);
+    }
+
+    private static boolean ending(MobEffectInstance e) {
+        return !e.isInfiniteDuration() && !e.isAmbient() && e.getDuration() <= WARN_TICKS;
+    }
+
+    private static String effectName(MobEffectInstance e) {
+        String name = e.getEffect().value().getDisplayName().getString();
+        return e.getAmplifier() > 0 ? name + " " + (e.getAmplifier() + 1) : name;
+    }
+
+    private static String time(MobEffectInstance e) {
+        if (e.isInfiniteDuration()) return "∞";
+        int sec = e.getDuration() / 20;
+        return String.format("%d:%02d", sec / 60, sec % 60);
+    }
+
+    // Lista efektów z czasem w prawym górnym rogu (pod ikonami gry)
+    private void renderPotions(Minecraft mc, GuiGraphics g) {
+        int y = 56;
+        for (MobEffectInstance e : mc.player.getActiveEffects()) {
+            String text = effectName(e) + "  " + time(e);
+            g.drawString(mc.font, text, g.guiWidth() - mc.font.width(text) - 4, y,
+                    ending(e) ? 0xFFFF5555 : 0xFFFFFFFF, true);
+            y += 11;
+        }
+    }
+
+    // Napis nad celownikiem, gdy potka się kończy
+    private void renderPotionWarning(Minecraft mc, GuiGraphics g) {
+        int y = g.guiHeight() / 2 - 24;
+        for (MobEffectInstance e : mc.player.getActiveEffects()) {
+            if (!ending(e)) continue;
+            g.drawCenteredString(mc.font, "Kończy się: " + effectName(e) + " (" + time(e) + ")",
+                    g.guiWidth() / 2, y, 0xFFFF5555);
+            y -= 11;
+        }
+    }
+
     private Player findTarget(Minecraft mc) {
         Vec3 eye = mc.player.getEyePosition();
         Vec3 look = mc.player.getViewVector(1.0f);
@@ -321,7 +388,7 @@ public class ProtView implements ClientModInitializer {
 
     private static class Menu extends Screen {
         Menu() {
-            super(Component.literal("Prot View - ustawienia"));
+            super(Component.literal("ObynelPvPpack - ustawienia"));
         }
 
         @Override
@@ -335,14 +402,14 @@ public class ProtView implements ClientModInitializer {
                     CONFIG.setProperty(key, String.valueOf(!on(key)));
                     save();
                     b.setMessage(label(name, on(key)));
-                }).bounds(left + (i % 2) * 160, 40 + (i / 2) * 22, 150, 20).build());
+                }).bounds(left + (i % 2) * 160, 32 + (i / 2) * 22, 150, 20).build());
                 i++;
             }
-            sizeButton("panelSize", "Wielkość panelu", left + (i % 2) * 160, 40 + (i / 2) * 22);
+            sizeButton("panelSize", "Wielkość panelu", left + (i % 2) * 160, 32 + (i / 2) * 22);
             i++;
-            sizeButton("overheadSize", "Wielkość nad głową", left + (i % 2) * 160, 40 + (i / 2) * 22);
+            sizeButton("overheadSize", "Wielkość nad głową", left + (i % 2) * 160, 32 + (i / 2) * 22);
             addRenderableWidget(Button.builder(Component.literal("Gotowe"), b -> onClose())
-                    .bounds(width / 2 - 75, 40 + 7 * 22 + 6, 150, 20).build());
+                    .bounds(width / 2 - 75, 32 + 8 * 22 + 2, 150, 20).build());
         }
 
         private void sizeButton(String key, String name, int x, int y) {
