@@ -13,11 +13,13 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Player;
@@ -34,6 +36,7 @@ import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -92,8 +95,11 @@ public class ProtView implements ClientModInitializer {
         load();
         KeyMapping menuKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
                 "Ustawienia ObynelPvPpack", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_O, KeyMapping.Category.MISC));
+        KeyMapping effectsKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+                "Alarmy efektów ObynelPvPpack", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_9, KeyMapping.Category.MISC));
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             while (menuKey.consumeClick()) mc.setScreen(new Menu());
+            while (effectsKey.consumeClick()) mc.setScreen(new EffectsMenu());
         });
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("protview", "hud"), this::render);
     }
@@ -302,7 +308,7 @@ public class ProtView implements ClientModInitializer {
         }
         Set<String> ending = new HashSet<>();
         for (MobEffectInstance e : mc.player.getActiveEffects()) {
-            if (ending(e)) ending.add(effectName(e));
+            if (ending(e) && alarmOn(e)) ending.add(effectName(e));
         }
         if (on("potionwarn") && !warned.containsAll(ending)) {
             mc.player.playSound(SoundEvents.NOTE_BLOCK_PLING.value(), 1.0f, 1.0f);
@@ -313,6 +319,15 @@ public class ProtView implements ClientModInitializer {
 
     private static boolean ending(MobEffectInstance e) {
         return !e.isInfiniteDuration() && !e.isAmbient() && e.getDuration() <= WARN_TICKS;
+    }
+
+    // Klucz w pliku ustawień, np. effect.minecraft:speed
+    private static String effectKey(MobEffect effect) {
+        return "effect." + BuiltInRegistries.MOB_EFFECT.getKey(effect);
+    }
+
+    private static boolean alarmOn(MobEffectInstance e) {
+        return on(effectKey(e.getEffect().value()));
     }
 
     private static String effectName(MobEffectInstance e) {
@@ -341,7 +356,7 @@ public class ProtView implements ClientModInitializer {
     private void renderPotionWarning(Minecraft mc, GuiGraphics g) {
         int y = g.guiHeight() / 2 - 24;
         for (MobEffectInstance e : mc.player.getActiveEffects()) {
-            if (!ending(e)) continue;
+            if (!ending(e) || !alarmOn(e)) continue;
             g.drawCenteredString(mc.font, "Kończy się: " + effectName(e) + " (" + time(e) + ")",
                     g.guiWidth() / 2, y, 0xFFFF5555);
             y -= 11;
@@ -440,6 +455,74 @@ public class ProtView implements ClientModInitializer {
         public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
             super.render(g, mouseX, mouseY, partialTick);
             g.drawCenteredString(font, title, width / 2, 18, 0xFFFFFFFF);
+        }
+    }
+
+    // Menu pod klawiszem 9: dla których efektów ma działać alarm
+    private static class EffectsMenu extends Screen {
+        private static final int PER_PAGE = 16;
+        private int page = 0;
+
+        EffectsMenu() {
+            super(Component.literal("Alarmy efektów"));
+        }
+
+        private static List<MobEffect> effects() {
+            List<MobEffect> list = new ArrayList<>();
+            for (MobEffect effect : BuiltInRegistries.MOB_EFFECT) list.add(effect);
+            list.sort(Comparator.comparing((MobEffect e) -> e.getDisplayName().getString()));
+            return list;
+        }
+
+        @Override
+        protected void init() {
+            List<MobEffect> all = effects();
+            int pages = Math.max(1, (all.size() + PER_PAGE - 1) / PER_PAGE);
+            page = Math.max(0, Math.min(page, pages - 1));
+            int left = width / 2 - 155;
+
+            for (int i = 0; i < PER_PAGE && page * PER_PAGE + i < all.size(); i++) {
+                MobEffect effect = all.get(page * PER_PAGE + i);
+                String key = effectKey(effect);
+                addRenderableWidget(Button.builder(label(effect), b -> {
+                    CONFIG.setProperty(key, String.valueOf(!on(key)));
+                    save();
+                    b.setMessage(label(effect));
+                }).bounds(left + (i % 2) * 160, 24 + (i / 2) * 20, 150, 18).build());
+            }
+
+            addRenderableWidget(Button.builder(Component.literal("< Poprzednia"), b -> {
+                page = (page + pages - 1) % pages;
+                rebuildWidgets();
+            }).bounds(left, 188, 150, 20).build());
+            addRenderableWidget(Button.builder(Component.literal("Następna >"), b -> {
+                page = (page + 1) % pages;
+                rebuildWidgets();
+            }).bounds(left + 160, 188, 150, 20).build());
+
+            addRenderableWidget(Button.builder(Component.literal("Włącz wszystkie"), b -> setAll(true))
+                    .bounds(left, 212, 100, 20).build());
+            addRenderableWidget(Button.builder(Component.literal("Wyłącz wszystkie"), b -> setAll(false))
+                    .bounds(left + 105, 212, 100, 20).build());
+            addRenderableWidget(Button.builder(Component.literal("Gotowe"), b -> onClose())
+                    .bounds(left + 210, 212, 100, 20).build());
+        }
+
+        private void setAll(boolean value) {
+            for (MobEffect effect : effects()) CONFIG.setProperty(effectKey(effect), String.valueOf(value));
+            save();
+            rebuildWidgets();
+        }
+
+        private static Component label(MobEffect effect) {
+            return Component.literal(effect.getDisplayName().getString() + ": "
+                    + (on(effectKey(effect)) ? "TAK" : "NIE"));
+        }
+
+        @Override
+        public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+            super.render(g, mouseX, mouseY, partialTick);
+            g.drawCenteredString(font, title, width / 2, 10, 0xFFFFFFFF);
         }
     }
 }
