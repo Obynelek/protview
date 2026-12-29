@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "protview",
   "version": "1.1.0",
-  "name": "Prot View",
+  "name": "ObynelPvPpack",
   "icon": "assets/protview/icon.png",
   "environment": "client",
   "entrypoints": { "client": ["protview.ProtView"] },
